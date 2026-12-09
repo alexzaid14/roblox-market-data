@@ -4,18 +4,21 @@ name: ingest
 # them, roll up, recompute views, validate, and push the result to the
 # public bloxscout-data repo (which clients read via raw.githubusercontent).
 #
-# Requires the DATA_REPO_TOKEN secret: a fine-grained PAT with contents:write
-# scoped to IvanKuria/bloxscout-data only.
+# Variante de Zaid: guarda los datos en la rama `data` de ESTE mismo repo con
+# GITHUB_TOKEN (no caduca, no requiere token personal). Repo público => Actions gratis.
 
 on:
   schedule:
-    - cron: "*/30 * * * *" # ingest (GH cron jitters; rows carry true capture times)
+    - cron: "7 * * * *" # ingest cada hora (GH cron jitters; rows carry true capture times)
     - cron: "17 3 * * 1" # weekly data-repo history squash
     - cron: "23 4 1 * *" # monthly keepalive (re-enable if auto-disabled)
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ingest.yml']
 
 permissions:
-  contents: read
+  contents: write
   issues: write
   actions: write
 
@@ -26,7 +29,7 @@ concurrency:
 jobs:
   ingest:
     name: snapshot and publish
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/30 * * * *'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '7 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -36,10 +39,16 @@ jobs:
       - name: Checkout bloxscout-data
         uses: actions/checkout@v4
         with:
-          repository: IvanKuria/bloxscout-data
-          token: ${{ secrets.DATA_REPO_TOKEN }}
+          ref: data
           path: data
           fetch-depth: 1
+
+      - name: Vaciar rama data en la primera ejecución (empezó como copia del código)
+        shell: bash
+        run: |
+          if [ ! -f data/v1/meta.json ]; then
+            cd data && find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + && ls -la
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -142,8 +151,7 @@ jobs:
       - name: Checkout bloxscout-data (full)
         uses: actions/checkout@v4
         with:
-          repository: IvanKuria/bloxscout-data
-          token: ${{ secrets.DATA_REPO_TOKEN }}
+          ref: data
           path: data
           fetch-depth: 0
 
@@ -156,8 +164,7 @@ jobs:
           git checkout --orphan squashed
           git add -A
           git commit -m "dataset snapshot $(date -u +%Y-%m-%d) (history squashed weekly)"
-          git branch -M squashed main
-          git push --force origin main
+          git push --force origin squashed:data
 
   keepalive:
     name: monthly workflow keepalive
